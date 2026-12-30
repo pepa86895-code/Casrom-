@@ -1,0 +1,124 @@
+name: APK
+on: [push, workflow_dispatch]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v5
+        with:
+          gradle-version: "8.7"
+      - name: Create project
+        run: |
+          cat > settings.gradle <<'END_OF_FILE'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          include ':app'
+          END_OF_FILE
+          mkdir -p app
+          cat > app/build.gradle <<'END_OF_FILE'
+          plugins { id 'com.android.application' version '8.5.2' }
+          android {
+            namespace 'my.client'
+            compileSdk 34
+            defaultConfig { applicationId 'my.client'; minSdk 26; targetSdk 34; versionCode 1; versionName '1.0' }
+          }
+          END_OF_FILE
+          mkdir -p app/src/main
+          cat > app/src/main/AndroidManifest.xml <<'END_OF_FILE'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+            <uses-permission android:name="android.permission.INTERNET"/>
+            <application android:label="Мой клиент" android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+              <activity android:name=".MainActivity" android:exported="true"
+                  android:configChanges="orientation|screenSize|keyboardHidden"
+                  android:windowSoftInputMode="adjustResize">
+                <intent-filter>
+                  <action android:name="android.intent.action.MAIN"/>
+                  <category android:name="android.intent.category.LAUNCHER"/>
+                </intent-filter>
+              </activity>
+            </application>
+          </manifest>
+          END_OF_FILE
+          mkdir -p app/src/main/java/my/client
+          cat > app/src/main/java/my/client/MainActivity.java <<'END_OF_FILE'
+          package my.client;
+
+          import android.app.Activity;
+          import android.os.Bundle;
+          import android.webkit.WebView;
+          import android.webkit.WebViewClient;
+          import java.io.InputStream;
+          import java.util.Scanner;
+
+          public class MainActivity extends Activity {
+            private WebView web;
+
+            @Override protected void onCreate(Bundle state) {
+              super.onCreate(state);
+              web = new WebView(this);
+              web.getSettings().setJavaScriptEnabled(true);
+              web.getSettings().setDomStorageEnabled(true);
+              web.setWebViewClient(new WebViewClient() {
+                @Override public void onPageFinished(WebView view, String url) {
+                  if (!url.startsWith("https://web.max.ru")) return;
+                  try (InputStream in = getAssets().open("newyear.js")) {
+                    String code = new Scanner(in, "UTF-8").useDelimiter("\\A").next();
+                    view.evaluateJavascript(code, null);
+                    view.evaluateJavascript("document.documentElement.style.filter='hue-rotate(60deg)';"
+                      + "var n=document.getElementById('newyear');if(n)n.style.filter='hue-rotate(-60deg)';", null);
+                  } catch (Exception ignored) {}
+                }
+              });
+              setContentView(web);
+              web.loadUrl("https://web.max.ru");
+            }
+
+            @Override public void onBackPressed() {
+              if (web.canGoBack()) web.goBack(); else super.onBackPressed();
+            }
+          }
+          END_OF_FILE
+          mkdir -p app/src/main/assets
+          cat > app/src/main/assets/newyear.js <<'END_OF_FILE'
+          (() => {
+            if (document.getElementById('newyear')) return;
+            const make = (parent, css) => {
+              const el = document.createElement('div');
+              el.style.cssText = css;
+              parent.append(el);
+              return el;
+            };
+            // Высота верхней полосы, куда падает снег
+            const HEIGHT = 60;
+            const box = make(document.body,
+              `position:fixed;top:0;left:0;right:0;height:${HEIGHT}px;overflow:hidden;pointer-events:none;z-index:2147483647`);
+            box.id = 'newyear';
+
+            make(box, 'position:absolute;top:2px;left:0;right:0;height:2px;background:#2e7d32');
+            const colors = ['#ff3b30', '#ffcc00', '#34c759', '#0a84ff'];
+            for (let x = 0; x < 100; x += 3) {
+              const color = colors[(x / 3) % 4];
+              const lamp = make(box,
+                `position:absolute;top:4px;left:${x}%;width:8px;height:12px;border-radius:50%;background:${color};box-shadow:0 0 8px ${color}`);
+              lamp.animate([{ opacity: 1 }, { opacity: 0.3 }],
+                { duration: 800, delay: x * 40, iterations: Infinity, direction: 'alternate' });
+            }
+
+            for (let n = 0; n < 40; n++) {
+              const size = 3 + Math.random() * 4;
+              const flake = make(box,
+                `position:absolute;top:-8px;left:${Math.random() * 100}%;width:${size}px;height:${size}px;border-radius:50%;background:#fff;box-shadow:0 0 3px #7ab8ff`);
+              flake.animate([{ transform: 'translate(0,0)' }, { transform: `translate(20px,${HEIGHT + 10}px)` }],
+                { duration: 2500 + Math.random() * 3000, delay: -Math.random() * 5000, iterations: Infinity });
+            }
+          })();
+          END_OF_FILE
+      - run: gradle assembleDebug
+      - uses: actions/upload-artifact@v6
+        with:
+          name: my-client-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
